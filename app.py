@@ -526,13 +526,26 @@ elif menu == "Add Transaction":
             desc = st.text_input("Description")
             curr = st.selectbox("Currency", ["USD", "PKR"])
             status = st.selectbox("Status", ["Pending", "In Progress", "Completed", "Cancelled"])
-            direction = st.selectbox("Payment Type", ["Credit (Money Received)", "Debit (Money Paid)"])
         with col2:
-            received = st.number_input("Payment Received", 0.0)
-            supplier = st.number_input("Supplier Payment", 0.0)
-            dom = st.number_input("Domestic Shipping", 0.0)
-            intl = st.number_input("International Shipping", 0.0)
-            other = st.number_input("Other Expenses", 0.0)
+            st.markdown("**Payment Received**")
+            received = st.number_input("Amount", 0.0, key="rec_amt")
+            rec_dir = st.selectbox("Type", ["Credit (Received)", "Debit (Paid)"], key="rec_dir")
+            
+            st.markdown("**Supplier Payment**")
+            supplier = st.number_input("Amount", 0.0, key="sup_amt")
+            sup_dir = st.selectbox("Type", ["Debit (Paid)", "Credit (Received)"], key="sup_dir")
+            
+            st.markdown("**Domestic Shipping**")
+            dom = st.number_input("Amount", 0.0, key="dom_amt")
+            dom_dir = st.selectbox("Type", ["Debit (Paid)", "Credit (Received)"], key="dom_dir")
+            
+            st.markdown("**International Shipping**")
+            intl = st.number_input("Amount", 0.0, key="intl_amt")
+            intl_dir = st.selectbox("Type", ["Debit (Paid)", "Credit (Received)"], key="intl_dir")
+            
+            st.markdown("**Other Expenses**")
+            other = st.number_input("Amount", 0.0, key="oth_amt")
+            oth_dir = st.selectbox("Type", ["Debit (Paid)", "Credit (Received)"], key="oth_dir")
         notes = st.text_area("Notes")
         
         st.markdown("### Payment Screenshots / Slips")
@@ -569,10 +582,12 @@ elif menu == "Add Transaction":
             try:
                 conn = get_conn()
                 c = conn.cursor()
+                dir_notes = f"Received: {rec_dir} | Supplier: {sup_dir} | Dom Ship: {dom_dir} | Intl Ship: {intl_dir} | Other: {oth_dir}"
+                full_notes = (notes or "") + "\n" + dir_notes
                 c.execute('''INSERT INTO transactions (transaction_id,date,client_id,description,payment_received,
                              supplier_payment,domestic_shipping,international_shipping,other_expenses,currency,status,notes,direction)
                              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-                          (tid, str(tdate), cid, desc, received, supplier, dom, intl, other, curr, status, notes, direction))
+                          (tid, str(tdate), cid, desc, received, supplier, dom, intl, other, curr, status, full_notes, rec_dir))
                 os.makedirs("invoice_product_images", exist_ok=True)
                 os.makedirs("payment_screenshots", exist_ok=True)
                 

@@ -21,7 +21,20 @@ def init_db():
         transaction_id TEXT PRIMARY KEY, date TEXT, client_id TEXT, description TEXT,
         payment_received REAL DEFAULT 0, supplier_payment REAL DEFAULT 0, domestic_shipping REAL DEFAULT 0,
         international_shipping REAL DEFAULT 0, other_expenses REAL DEFAULT 0, currency TEXT DEFAULT 'USD',
-        status TEXT DEFAULT 'Pending', notes TEXT)''')
+        status TEXT DEFAULT 'Pending', notes TEXT, direction TEXT DEFAULT 'Credit')''')
+    # Add direction column if missing
+    try:
+        c.execute("ALTER TABLE transactions ADD COLUMN direction TEXT DEFAULT 'Credit'")
+    except: pass
+    try:
+        c.execute("ALTER TABLE va_commissions ADD COLUMN direction TEXT DEFAULT 'Credit'")
+    except: pass
+    try:
+        c.execute("ALTER TABLE salaries ADD COLUMN direction TEXT DEFAULT 'Debit'")
+    except: pass
+    try:
+        c.execute("ALTER TABLE company_expenses ADD COLUMN direction TEXT DEFAULT 'Debit'")
+    except: pass
     c.execute('''CREATE TABLE IF NOT EXISTS invoice_products (
         id INTEGER PRIMARY KEY AUTOINCREMENT, transaction_id TEXT, product_name TEXT, description TEXT,
         quantity REAL DEFAULT 1, unit_price REAL DEFAULT 0, domestic_shipping REAL DEFAULT 0,
@@ -202,11 +215,18 @@ elif menu == "PNL":
     exp = pd.read_sql("SELECT COALESCE(SUM(amount),0) t FROM company_expenses", conn).iloc[0]['t'] or 0
     conn.close()
 
-    order_inc = orders['payment_received'].sum() if not orders.empty else 0
+    # Calculate income and expenses considering Credit/Debit
+    order_inc = 0
     order_cost = 0
     if not orders.empty:
-        order_cost = (orders['supplier_payment'] + orders['domestic_shipping'] + 
-                      orders['international_shipping'] + orders['other_expenses']).sum()
+        for _, row in orders.iterrows():
+            amt = row.get('payment_received', 0) or 0
+            if str(row.get('direction', '')).startswith('Credit'):
+                order_inc += amt
+            else:
+                order_cost += amt
+            # Also add supplier and shipping as costs
+            order_cost += (row.get('supplier_payment', 0) or 0) + (row.get('domestic_shipping', 0) or 0) + (row.get('international_shipping', 0) or 0) + (row.get('other_expenses', 0) or 0)
     total_income = order_inc + va
     total_exp = order_cost + sal + exp
     net = total_income - total_exp
@@ -506,6 +526,7 @@ elif menu == "Add Transaction":
             desc = st.text_input("Description")
             curr = st.selectbox("Currency", ["USD", "PKR"])
             status = st.selectbox("Status", ["Pending", "In Progress", "Completed", "Cancelled"])
+            direction = st.selectbox("Payment Type", ["Credit (Money Received)", "Debit (Money Paid)"])
         with col2:
             received = st.number_input("Payment Received", 0.0)
             supplier = st.number_input("Supplier Payment", 0.0)
@@ -549,9 +570,9 @@ elif menu == "Add Transaction":
                 conn = get_conn()
                 c = conn.cursor()
                 c.execute('''INSERT INTO transactions (transaction_id,date,client_id,description,payment_received,
-                             supplier_payment,domestic_shipping,international_shipping,other_expenses,currency,status,notes)
-                             VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
-                          (tid, str(tdate), cid, desc, received, supplier, dom, intl, other, curr, status, notes))
+                             supplier_payment,domestic_shipping,international_shipping,other_expenses,currency,status,notes,direction)
+                             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                          (tid, str(tdate), cid, desc, received, supplier, dom, intl, other, curr, status, notes, direction))
                 os.makedirs("invoice_product_images", exist_ok=True)
                 os.makedirs("payment_screenshots", exist_ok=True)
                 
@@ -614,13 +635,14 @@ elif menu == "VA Services":
             amt = st.number_input("Commission Amount *", 0.0)
             curr = st.selectbox("Currency", ["USD","PKR"])
             status = st.selectbox("Status", ["Received","Pending","Partial"])
+            direction = st.selectbox("Type", ["Credit (Received)", "Debit (Paid)"])
             notes = st.text_area("Notes")
             va_ss = st.file_uploader("Payment Screenshots (optional)", type=["png","jpg","jpeg","pdf"], accept_multiple_files=True)
             if st.form_submit_button("Add") and amt > 0:
                 cid = ch.split(" - ")[0] if ch != "-- Select --" else None
                 conn = get_conn()
-                conn.execute('''INSERT INTO va_commissions (date,client_id,service_type,description,commission_amount,currency,status,notes)
-                                VALUES (?,?,?,?,?,?,?,?)''', (str(d), cid, stype, desc, amt, curr, status, notes))
+                conn.execute('''INSERT INTO va_commissions (date,client_id,service_type,description,commission_amount,currency,status,notes,direction)
+                                VALUES (?,?,?,?,?,?,?,?,?)''', (str(d), cid, stype, desc, amt, curr, status, notes, direction))
                 os.makedirs("payment_screenshots", exist_ok=True)
                 for i, f in enumerate(va_ss or []):
                     path = f"payment_screenshots/VA_{d}_{i+1}.jpg"
@@ -683,12 +705,13 @@ elif menu == "Salaries":
             amt = st.number_input("Amount *", 0.0)
             mon = st.text_input("Month")
             dp = st.date_input("Date Paid", value=date.today())
+            direction = st.selectbox("Type", ["Debit (Paid)", "Credit (Received)"])
             notes = st.text_area("Notes")
             sal_ss = st.file_uploader("Payment Screenshots (optional)", type=["png","jpg","jpeg","pdf"], accept_multiple_files=True)
             if st.form_submit_button("Add") and name and amt:
                 conn = get_conn()
-                conn.execute("INSERT INTO salaries (employee_name,position,amount,month,date_paid,notes) VALUES (?,?,?,?,?,?)",
-                             (name, pos, amt, mon, str(dp), notes))
+                conn.execute("INSERT INTO salaries (employee_name,position,amount,month,date_paid,notes,direction) VALUES (?,?,?,?,?,?,?)",
+                             (name, pos, amt, mon, str(dp), notes, direction))
                 os.makedirs("payment_screenshots", exist_ok=True)
                 for i, f in enumerate(sal_ss or []):
                     path = f"payment_screenshots/Salary_{name[:15]}_{i+1}.jpg"
@@ -751,12 +774,13 @@ elif menu == "Company Expenses":
             cat = st.selectbox("Category", ["Rent","Utilities","Office Supplies","Marketing","Travel","Other"])
             desc = st.text_input("Description *")
             amt = st.number_input("Amount *", 0.0)
+            direction = st.selectbox("Type", ["Debit (Paid)", "Credit (Received)"])
             notes = st.text_area("Notes")
             exp_ss = st.file_uploader("Payment Screenshots (optional)", type=["png","jpg","jpeg","pdf"], accept_multiple_files=True)
             if st.form_submit_button("Add") and desc and amt:
                 conn = get_conn()
-                conn.execute("INSERT INTO company_expenses (date,category,description,amount,notes) VALUES (?,?,?,?,?)",
-                             (str(d), cat, desc, amt, notes))
+                conn.execute("INSERT INTO company_expenses (date,category,description,amount,notes,direction) VALUES (?,?,?,?,?,?)",
+                             (str(d), cat, desc, amt, notes, direction))
                 os.makedirs("payment_screenshots", exist_ok=True)
                 for i, f in enumerate(exp_ss or []):
                     path = f"payment_screenshots/Expense_{d}_{i+1}.jpg"

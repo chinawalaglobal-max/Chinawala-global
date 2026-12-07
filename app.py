@@ -37,6 +37,7 @@ def init_db():
         id INTEGER PRIMARY KEY AUTOINCREMENT, product_name TEXT NOT NULL,
         supplier_cost_cny REAL DEFAULT 0, shipping_rate_cny REAL DEFAULT 0, quote_price_cny REAL DEFAULT 0,
         description TEXT, notes TEXT, image_path TEXT)''')
+    # Add missing columns safely
     for table, col, typ in [
         ("products_catalog", "image_path", "TEXT"),
         ("products_catalog", "supplier_cost_cny", "REAL DEFAULT 0"),
@@ -135,6 +136,7 @@ st.sidebar.markdown("---")
 st.sidebar.info("Data stored in chinawalaglobal.db")
 
 def format_money(amount_usd):
+    """Show amount clearly in USD, CNY and PKR"""
     if amount_usd is None:
         amount_usd = 0
     cny = amount_usd * usd_to_cny
@@ -511,11 +513,22 @@ elif menu == "Add Transaction":
             intl = st.number_input("International Shipping", 0.0)
             other = st.number_input("Other Expenses", 0.0)
         notes = st.text_area("Notes")
+        
+        st.markdown("### Payment Screenshots / Slips")
+        st.info("You can upload one or more screenshots for payments received from client, supplier payments, and shipping.")
+        col_a, col_b, col_c = st.columns(3)
+        with col_a:
+            client_pay_ss = st.file_uploader("Client Payment Screenshots", type=["png","jpg","jpeg","pdf"], accept_multiple_files=True, key="client_ss")
+        with col_b:
+            supplier_ss = st.file_uploader("Supplier Payment Screenshots", type=["png","jpg","jpeg","pdf"], accept_multiple_files=True, key="sup_ss")
+        with col_c:
+            shipping_ss = st.file_uploader("Shipping Payment Screenshots", type=["png","jpg","jpeg","pdf"], accept_multiple_files=True, key="ship_ss")
+        
         st.markdown("### Products in this Invoice")
         st.info("Fill the products you need (leave empty ones blank). All products will be saved under the same Invoice ID.")
         
         products = []
-        for i in range(5):
+        for i in range(5):  # Allow up to 5 products
             with st.expander(f"Product {i+1}", expanded=(i < 2)):
                 pc1, pc2, pc3 = st.columns(3)
                 with pc1:
@@ -540,6 +553,19 @@ elif menu == "Add Transaction":
                              VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
                           (tid, str(tdate), cid, desc, received, supplier, dom, intl, other, curr, status, notes))
                 os.makedirs("invoice_product_images", exist_ok=True)
+                os.makedirs("payment_screenshots", exist_ok=True)
+                
+                # Save payment screenshots
+                for i, f in enumerate(client_pay_ss or []):
+                    path = f"payment_screenshots/{tid}_client_{i+1}.jpg"
+                    with open(path, "wb") as out: out.write(f.getbuffer())
+                for i, f in enumerate(supplier_ss or []):
+                    path = f"payment_screenshots/{tid}_supplier_{i+1}.jpg"
+                    with open(path, "wb") as out: out.write(f.getbuffer())
+                for i, f in enumerate(shipping_ss or []):
+                    path = f"payment_screenshots/{tid}_shipping_{i+1}.jpg"
+                    with open(path, "wb") as out: out.write(f.getbuffer())
+                
                 saved_count = 0
                 for pn, pdesc, pq, pp, pdom, pintl, pimg in products:
                     if pn and pn.strip():
@@ -589,11 +615,16 @@ elif menu == "VA Services":
             curr = st.selectbox("Currency", ["USD","PKR"])
             status = st.selectbox("Status", ["Received","Pending","Partial"])
             notes = st.text_area("Notes")
+            va_ss = st.file_uploader("Payment Screenshots (optional)", type=["png","jpg","jpeg","pdf"], accept_multiple_files=True)
             if st.form_submit_button("Add") and amt > 0:
                 cid = ch.split(" - ")[0] if ch != "-- Select --" else None
                 conn = get_conn()
                 conn.execute('''INSERT INTO va_commissions (date,client_id,service_type,description,commission_amount,currency,status,notes)
                                 VALUES (?,?,?,?,?,?,?,?)''', (str(d), cid, stype, desc, amt, curr, status, notes))
+                os.makedirs("payment_screenshots", exist_ok=True)
+                for i, f in enumerate(va_ss or []):
+                    path = f"payment_screenshots/VA_{d}_{i+1}.jpg"
+                    with open(path, "wb") as out: out.write(f.getbuffer())
                 conn.commit()
                 conn.close()
                 st.success("Added!")
@@ -653,10 +684,15 @@ elif menu == "Salaries":
             mon = st.text_input("Month")
             dp = st.date_input("Date Paid", value=date.today())
             notes = st.text_area("Notes")
+            sal_ss = st.file_uploader("Payment Screenshots (optional)", type=["png","jpg","jpeg","pdf"], accept_multiple_files=True)
             if st.form_submit_button("Add") and name and amt:
                 conn = get_conn()
                 conn.execute("INSERT INTO salaries (employee_name,position,amount,month,date_paid,notes) VALUES (?,?,?,?,?,?)",
                              (name, pos, amt, mon, str(dp), notes))
+                os.makedirs("payment_screenshots", exist_ok=True)
+                for i, f in enumerate(sal_ss or []):
+                    path = f"payment_screenshots/Salary_{name[:15]}_{i+1}.jpg"
+                    with open(path, "wb") as out: out.write(f.getbuffer())
                 conn.commit()
                 conn.close()
                 st.success("Added!")
@@ -716,10 +752,15 @@ elif menu == "Company Expenses":
             desc = st.text_input("Description *")
             amt = st.number_input("Amount *", 0.0)
             notes = st.text_area("Notes")
+            exp_ss = st.file_uploader("Payment Screenshots (optional)", type=["png","jpg","jpeg","pdf"], accept_multiple_files=True)
             if st.form_submit_button("Add") and desc and amt:
                 conn = get_conn()
                 conn.execute("INSERT INTO company_expenses (date,category,description,amount,notes) VALUES (?,?,?,?,?)",
                              (str(d), cat, desc, amt, notes))
+                os.makedirs("payment_screenshots", exist_ok=True)
+                for i, f in enumerate(exp_ss or []):
+                    path = f"payment_screenshots/Expense_{d}_{i+1}.jpg"
+                    with open(path, "wb") as out: out.write(f.getbuffer())
                 conn.commit()
                 conn.close()
                 st.success("Added!")
@@ -780,16 +821,19 @@ elif menu == "Reports & Export":
     st.subheader("Reset Transactions (Keep Clients)")
     st.warning("This will delete ALL transactions, products in invoices, VA commissions, salaries, and company expenses. Clients will be kept.")
     reset_confirm = st.checkbox("I understand this cannot be undone")
-    if st.button("Reset All Transactions & Records") and reset_confirm:
-        conn = get_conn()
-        conn.execute("DELETE FROM invoice_products")
-        conn.execute("DELETE FROM transactions")
-        conn.execute("DELETE FROM va_commissions")
-        conn.execute("DELETE FROM salaries")
-        conn.execute("DELETE FROM company_expenses")
-        conn.commit()
-        conn.close()
-        st.success("All transaction records have been cleared. Clients are still saved.")
-        st.rerun()
+    if st.button("Reset All Transactions & Records", key="reset_btn"):
+        if reset_confirm:
+            conn = get_conn()
+            conn.execute("DELETE FROM invoice_products")
+            conn.execute("DELETE FROM transactions")
+            conn.execute("DELETE FROM va_commissions")
+            conn.execute("DELETE FROM salaries")
+            conn.execute("DELETE FROM company_expenses")
+            conn.commit()
+            conn.close()
+            st.success("All transaction records have been cleared. Clients are still saved.")
+            st.rerun()
+        else:
+            st.warning("Please check the confirmation box first.")
 
 st.sidebar.caption("ChinaWalaGlobal • Full Tracker")
